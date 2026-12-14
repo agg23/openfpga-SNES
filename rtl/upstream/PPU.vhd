@@ -186,7 +186,8 @@ signal WIN_ACTIVE		: std_logic_vector(1 downto 0);
 signal WIN_PRE_STOP		: std_logic_vector(1 downto 0);
 signal WIN_STOP			: std_logic_vector(1 downto 0);
 signal BG_MOSAIC_X 		: unsigned(3 downto 0);
-signal BG_MOSAIC_Y 		: unsigned(3 downto 0);
+signal BG_MOSAIC_VCNT 	: unsigned(3 downto 0);
+signal BG_MOSAIC_Y 		: unsigned(7 downto 0);
 signal BF 					: BgFetch_r;
 signal BG3_OPT_DATA0 	: std_logic_vector(15 downto 0);
 signal BG3_OPT_DATA1 	: std_logic_vector(15 downto 0);
@@ -974,7 +975,7 @@ HIRES <= '1' when BG_MODE_SYNC = "101" or BG_MODE_SYNC = "110" else '0';
 BF <= BF_TBL(to_integer(unsigned(BG_MODE_TILE_SYNC)), to_integer(H_CNT(2 downto 0)));
 
 process( RST_N, CLK, BF, BG_MODE_SYNC, BG_SIZE, BG_SC_ADDR, BG_SC_SIZE, BG_NBA, BG_HOFS, BG_VOFS, H_CNT, V_CNT, IN_VBL, BG_FORCE_BLANK, FORCE_BLANK_SR,
-			BG_DATA, BG_TILE_INFO, BG3_OPT_DATA0, BG3_OPT_DATA1, BG_MOSAIC_Y ,BG_MOSAIC_EN, FIELD, HIRES, BGINTERLACE, VRAM_DAI, DOT_CLK, MPY,
+			BG_DATA, BG_TILE_INFO, BG3_OPT_DATA0, BG3_OPT_DATA1, BG_MOSAIC_Y, BG_MOSAIC_EN, FIELD, HIRES, BGINTERLACE, VRAM_DAI, DOT_CLK, MPY,
 			M7_SCREEN_X, M7_TEMP_X, M7_TEMP_Y, M7_VRAM_X, M7_VRAM_Y, M7_MULT_X, M7_TILE_N, M7_TILE_COL, M7_TILE_ROW, M7SEL, M7HOFS, M7VOFS, M7X, M7Y, M7A, M7B, M7C, M7D, M7_CALC_SR)
 variable SCREEN_X : unsigned(8 downto 0);
 variable SCREEN_Y : unsigned(7 downto 0);
@@ -1029,7 +1030,7 @@ begin
 	if BG_MOSAIC_EN(BF.BG) = '0' then
 		MOSAIC_Y    := SCREEN_Y;
 	else
-		MOSAIC_Y    := SCREEN_Y   - BG_MOSAIC_Y;
+		MOSAIC_Y    := BG_MOSAIC_Y;
 	end if;
 	
 	-- MODE 0-6
@@ -1077,7 +1078,8 @@ begin
 		OFFSET_Y := unsigned(BG_VOFS(BF.BG)) + 8;
 	else
 		if HIRES = '1' and BGINTERLACE = '1' then
-			MOSAIC_YI := MOSAIC_Y & FIELD;
+			-- Schematics S-PPU1 C532
+			MOSAIC_YI := MOSAIC_Y & (FIELD and not BG_MOSAIC_EN(BF.BG));
 		else
 			MOSAIC_YI := "0" & MOSAIC_Y;
 		end if;
@@ -1320,6 +1322,7 @@ begin
 		BG_DATA <= (others => (others => '0'));
 		BG3_OPT_DATA0 <= (others => '0');
 		BG3_OPT_DATA1 <= (others => '0');
+		BG_MOSAIC_VCNT <= (others => '0');
 		BG_MOSAIC_Y <= (others => '0');
 		BG_FORCE_BLANK <= '1';
 	elsif rising_edge(CLK) then 
@@ -1329,14 +1332,18 @@ begin
 				BG3_OPT_DATA1 <= (others => '0');
 			end if;
 			
-			if H_CNT = LAST_DOT and V_CNT >= 1 and V_CNT <= LAST_VIS_LINE then
-				if BG_MOSAIC_Y = unsigned(MOSAIC_SIZE) then
-					BG_MOSAIC_Y <= (others => '0');
+			-- Schematics S-PPU1 D114, M37, D121/D122
+			if H_CNT = LAST_DOT then
+				if V_CNT = 0 or V_CNT >= 239 or BG_MOSAIC_VCNT = 0 then
+					BG_MOSAIC_VCNT <= unsigned(MOSAIC_SIZE);
+					if V_CNT = LAST_LINE then
+						BG_MOSAIC_Y <= (others => '0');
+					else
+						BG_MOSAIC_Y <= V_CNT(7 downto 0) + 1;
+					end if;
 				else
-					BG_MOSAIC_Y <= BG_MOSAIC_Y + 1;
+					BG_MOSAIC_VCNT <= BG_MOSAIC_VCNT - 1;
 				end if;
-			elsif H_CNT = LAST_DOT and V_CNT = LAST_LINE then
-				BG_MOSAIC_Y <= (others => '0');
 			end if;
 
 			-- Force Blank synchronized to the Dot clk for VRAM reads
@@ -1896,6 +1903,8 @@ end process;
 
 process( RST_N, CLK )
 variable N1,N2,N3,N4	: unsigned(3 downto 0);
+variable P1				: std_logic_vector(11 downto 0);
+variable P2				: std_logic_vector(7 downto 0);
 begin
 	if RST_N = '0' then
 		GET_PIXEL_X <= (others => '0');
@@ -1916,15 +1925,20 @@ begin
 				if BG_MOSAIC_EN(BG1) = '0' or BG_MOSAIC_X = 0  then
 					if BG_MODE_SYNC /= "111" then
 						N1 := not (("0"&GET_PIXEL_X(2 downto 0)) + ("0"&unsigned(BG_HOFS(BG1)(2 downto 0))));
-						BG1_PIX_DATA <= BG_TILES(to_integer(N1(3 downto 3))).ATR(BG1) &
-											 BG_TILES(to_integer(N1(3 downto 3))).PLANES(7)(to_integer(N1(2 downto 0))) &
-											 BG_TILES(to_integer(N1(3 downto 3))).PLANES(6)(to_integer(N1(2 downto 0))) &
-											 BG_TILES(to_integer(N1(3 downto 3))).PLANES(5)(to_integer(N1(2 downto 0))) &
-											 BG_TILES(to_integer(N1(3 downto 3))).PLANES(4)(to_integer(N1(2 downto 0))) &
-											 BG_TILES(to_integer(N1(3 downto 3))).PLANES(3)(to_integer(N1(2 downto 0))) &
-											 BG_TILES(to_integer(N1(3 downto 3))).PLANES(2)(to_integer(N1(2 downto 0))) &
-											 BG_TILES(to_integer(N1(3 downto 3))).PLANES(1)(to_integer(N1(2 downto 0))) &
-											 BG_TILES(to_integer(N1(3 downto 3))).PLANES(0)(to_integer(N1(2 downto 0)));
+						P1 := BG_TILES(to_integer(N1(3 downto 3))).ATR(BG1) &
+								BG_TILES(to_integer(N1(3 downto 3))).PLANES(7)(to_integer(N1(2 downto 0))) &
+								BG_TILES(to_integer(N1(3 downto 3))).PLANES(6)(to_integer(N1(2 downto 0))) &
+								BG_TILES(to_integer(N1(3 downto 3))).PLANES(5)(to_integer(N1(2 downto 0))) &
+								BG_TILES(to_integer(N1(3 downto 3))).PLANES(4)(to_integer(N1(2 downto 0))) &
+								BG_TILES(to_integer(N1(3 downto 3))).PLANES(3)(to_integer(N1(2 downto 0))) &
+								BG_TILES(to_integer(N1(3 downto 3))).PLANES(2)(to_integer(N1(2 downto 0))) &
+								BG_TILES(to_integer(N1(3 downto 3))).PLANES(1)(to_integer(N1(2 downto 0))) &
+								BG_TILES(to_integer(N1(3 downto 3))).PLANES(0)(to_integer(N1(2 downto 0)));
+						-- Schematics S-PPU2 C478, D70, C567/C576
+						if HIRES = '1' and BG_MOSAIC_EN(BG1) = '1' then
+							P1(7 downto 4) := P1(3 downto 0);
+						end if;
+						BG1_PIX_DATA <= P1;
 					else
 						BG1_PIX_DATA <= "0000" & M7_PIX_DATA;
 					end if;
@@ -1933,11 +1947,16 @@ begin
 				if BG_MOSAIC_EN(BG2) = '0' or BG_MOSAIC_X = 0  then
 					if BG_MODE_SYNC /= "111" then
 						N2 := not (("0"&GET_PIXEL_X(2 downto 0)) + ("0"&unsigned(BG_HOFS(BG2)(2 downto 0))));
-						BG2_PIX_DATA <= BG_TILES(to_integer(N2(3 downto 3))).ATR(BG2) &
-											 BG_TILES(to_integer(N2(3 downto 3))).PLANES(11)(to_integer(N2(2 downto 0))) &
-											 BG_TILES(to_integer(N2(3 downto 3))).PLANES(10)(to_integer(N2(2 downto 0))) &
-											 BG_TILES(to_integer(N2(3 downto 3))).PLANES( 9)(to_integer(N2(2 downto 0))) &
-											 BG_TILES(to_integer(N2(3 downto 3))).PLANES( 8)(to_integer(N2(2 downto 0)));
+						P2 := BG_TILES(to_integer(N2(3 downto 3))).ATR(BG2) &
+								BG_TILES(to_integer(N2(3 downto 3))).PLANES(11)(to_integer(N2(2 downto 0))) &
+								BG_TILES(to_integer(N2(3 downto 3))).PLANES(10)(to_integer(N2(2 downto 0))) &
+								BG_TILES(to_integer(N2(3 downto 3))).PLANES( 9)(to_integer(N2(2 downto 0))) &
+								BG_TILES(to_integer(N2(3 downto 3))).PLANES( 8)(to_integer(N2(2 downto 0)));
+						-- Schematics S-PPU2 C478, D70, C567/C582
+						if HIRES = '1' and BG_MOSAIC_EN(BG2) = '1' then
+							P2(3 downto 2) := P2(1 downto 0);
+						end if;
+						BG2_PIX_DATA <= P2;
 					else
 						BG2_PIX_DATA <= M7_PIX_DATA;
 					end if;
@@ -1960,10 +1979,11 @@ begin
 				GET_PIXEL_X <= GET_PIXEL_X + 1;
 				GET_PIXEL_X_D1 <= GET_PIXEL_X;
 				
-				if BG_MOSAIC_X = unsigned(MOSAIC_SIZE) then
-					BG_MOSAIC_X <= (others => '0');
+				-- Schematics S-PPU2 M48, D127, C563
+				if BG_MOSAIC_X = 0 then
+					BG_MOSAIC_X <= unsigned(MOSAIC_SIZE);
 				else
-					BG_MOSAIC_X <= BG_MOSAIC_X + 1;
+					BG_MOSAIC_X <= BG_MOSAIC_X - 1;
 				end if;
 				
 				SPR_PIX_DATA <= SPR_PIX_DATA_BUF;
