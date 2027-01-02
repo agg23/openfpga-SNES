@@ -24,6 +24,7 @@ entity SCPU is
 		ROMSEL_N			: out std_logic;
 		
 		JPIO67			: out std_logic_vector(7 downto 6);
+		JPIO7_DI			: in std_logic;
 		REFRESH			: out std_logic;
 		
 		SYSCLK			: out std_logic;
@@ -744,7 +745,7 @@ begin
 	
 	process( P65_A, IO_SEL, DI, NMI_FLAG, IRQ_FLAG, MDR, VBLANK, HBLANK, 
 				RDDIV, RDMPY, JOYRD_BUSY, JOY1_DATA, JOY2_DATA, JOY3_DATA, JOY4_DATA, JOY1_DI, JOY2_DI,
-				DMAP, BBAD, A1T, A1B, DAS, DASB, A2A, NTLR, UNUSED, AUTO_JOY_EN)
+				DMAP, BBAD, A1T, A1B, DAS, DASB, A2A, NTLR, UNUSED, AUTO_JOY_EN, WRIO, JPIO7_DI)
 	variable i : integer range 0 to 7;
 	begin
 		P65_DI <= DI;
@@ -759,7 +760,7 @@ begin
 					when x"12" =>
 						P65_DI <= VBLANK & HBLANK & MDR(5 downto 1) & JOYRD_BUSY;	--HVBJOY
 					when x"13" =>
-						P65_DI <= x"00";															--RDIO
+						P65_DI <= (WRIO(7) and JPIO7_DI) & WRIO(6 downto 0);					--RDIO
 					when x"14" =>
 						P65_DI <= RDDIV(7 downto 0);											--RDDIVL
 					when x"15" =>
